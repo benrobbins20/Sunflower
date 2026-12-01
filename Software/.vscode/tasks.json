@@ -6,14 +6,14 @@
   "tasks": [
     // Run each prerequisite in order; a failed step stops the first setup.
     {
-      "label": "Starter: first setup",
+      "label": "Sunflower: first setup",
       "dependsOrder": "sequence",
-      "dependsOn": ["Starter: sync", "Starter: setup", "Starter: doctor", "Starter: build demo"],
+      "dependsOn": ["Sunflower: sync", "Sunflower: setup", "Sunflower: doctor", "Sunflower: build awake"],
       "problemMatcher": []
     },
     // Create/update .venv using the pinned Python and dependencies.
     {
-      "label": "Starter: sync",
+      "label": "Sunflower: sync",
       "hide": true,
       "type": "process",
       "command": "${config:starter.uvPath}",
@@ -29,7 +29,7 @@
     },
     // Install the Silicon Labs packages from pkg.lock and create the local workspace.
     {
-      "label": "Starter: setup",
+      "label": "Sunflower: setup",
       "hide": true,
       "type": "process",
       "command": "${config:starter.uvPath}",
@@ -48,7 +48,7 @@
     },
     // Check J-Link/GDB as well as build tools, then refresh local workspace paths.
     {
-      "label": "Starter: doctor",
+      "label": "Sunflower: doctor",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -67,7 +67,7 @@
     },
     // Recreate generated SDK sources/CMake files from firmware/sunflower.slcp.
     {
-      "label": "Starter: generate",
+      "label": "Sunflower: generate",
       "hide": true,
       "type": "process",
       "command": "${config:starter.uvPath}",
@@ -86,28 +86,18 @@
     },
     // Delete generated/ and build/ (keeps the locked tool install); next build regenerates.
     {
-      "label": "Starter: clean",
+      "label": "Sunflower: clean",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
       "args": ["run", "--locked", "python", "tools/firmware.py", "clean"],
       "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
       "problemMatcher": []
     },
-    // Default build task: LCD artwork plus a breathing LED driven by hardware PWM.
+    // Sleep comparisons: each mode builds into its own output folder.
     {
-      "label": "Starter: build demo",
-      "type": "process",
-      "command": "${config:starter.uvPath}",
-      "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
-      "args": ["run", "--locked", "python", "tools/firmware.py", "build", "--mode", "demo"],
-      "options": { "cwd": "${workspaceFolder}" },
-      "group": { "kind": "build", "isDefault": true },
-      "problemMatcher": ["$gcc"]
-    },
-    // Sleep comparisons use separate output folders and disable the demo drivers.
-    {
-      "label": "Starter: build em2",
+      "label": "Sunflower: build em2",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -130,7 +120,7 @@
     },
     // Build the EM1 reference with the same periodic workload.
     {
-      "label": "Starter: build em1",
+      "label": "Sunflower: build em1",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -153,7 +143,7 @@
     },
     // Build the awake reference for comparison against EM1 and EM2 captures.
     {
-      "label": "Starter: build awake",
+      "label": "Sunflower: build awake",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -169,14 +159,14 @@
       "options": {
         "cwd": "${workspaceFolder}"
       },
-      "group": "build",
+      "group": { "kind": "build", "isDefault": true },
       "problemMatcher": [
         "$gcc"
       ]
     },
     // Save a new raw CSV from the running kit; inputs are literal process arguments.
     {
-      "label": "Starter: capture energy",
+      "label": "Sunflower: capture energy",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -185,9 +175,10 @@
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": []
     },
+    
     // Plot an existing CSV offline; its PNG is written beside the selected file.
     {
-      "label": "Starter: plot capture",
+      "label": "Sunflower: plot capture",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -195,9 +186,10 @@
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": []
     },
+    
     // Illustrative state-duration calculation; this task does not measure the kit.
     {
-      "label": "Starter: energy model",
+      "label": "Sunflower: energy model",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -213,9 +205,10 @@
       },
       "problemMatcher": []
     },
+    
     // Run Python helper tests on this computer. C application tests use CMake/CTest.
     {
-      "label": "Starter: tests",
+      "label": "Sunflower: tests",
       "type": "process",
       "command": "${config:starter.uvPath}",
       "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
@@ -235,6 +228,33 @@
       "options": {
         "cwd": "${workspaceFolder}"
       },
+      "problemMatcher": []
+    },
+
+    // build and flash, default build task cmd+shift+b
+    {
+      "label": "Sunflower: build and flash",
+      "type": "process",
+      "command": "${config:starter.uvPath}",
+      "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
+      "args": ["run", "--locked", "python", "tools/firmware.py", "flash", "--mode", "awake"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "dependsOn": ["Sunflower: build awake"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": [],
+    },
+
+    // clean, full rebuild (regenerates from the .slcp), then flash
+    {
+      "label": "Sunflower: clean build and flash",
+      "type": "process",
+      "command": "${config:starter.uvPath}",
+      "windows": { "command": "${env:USERPROFILE}\\.local\\bin\\uv.exe" },
+      "args": ["run", "--locked", "python", "tools/firmware.py", "flash", "--mode", "awake"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "dependsOrder": "sequence",
+      "dependsOn": ["Sunflower: clean", "Sunflower: build awake"],
+      "group": { "kind": "build", "isDefault": true },
       "problemMatcher": []
     }
   ],

@@ -14,12 +14,12 @@ sdk:
 source:
   - path: src/main.c
   - path: src/app.c
-  - path: src/workload.c
   - path: src/i2c_bus.c
   - path: src/ina237.c
   - path: src/servo.c
   - path: src/adc.c
   - path: src/photo.c
+  - path: src/tracker.c
 # Register headers here so generation copies the authored include directory.
 include:
   - path: include
@@ -33,6 +33,7 @@ include:
       - path: servo.h
       - path: adc.h
       - path: photo.h
+      - path: tracker.h
 
 # Sunflower rev2 PCB: bare BGM220P module, no kit board support.
 # The module config supplies clocks/HFXO when no board component is selected.

@@ -1,59 +1,48 @@
 {
   "version": "0.2.0",
-  // For another module, update the board label and MCU device in every configuration.
+  // Sunflower rev2 PCB: BGM220PC22HNA module (EFR32BG22 inside), debugged over SWD with the J-Link below.
   // The executable must match its build task; .out carries the debugger's ELF symbols.
+  // Close J-Link RTT Viewer first: only one program can hold the J-Link at a time.
   "configurations": [
-    // Default LCD/PWM demo. F5 builds, programs the kit and stops at main; press Continue.
+    // Awake: sleep is disabled while the periodic workload runs. F5 builds, programs and stops at main.
     {
-      "name": "Starter: debug demo (BRD4187C)",
+      "name": "Sunflower: debug awake (BGM220P)",
       "type": "cortex-debug",
       "request": "launch",
       "servertype": "jlink",
-      "device": "EFR32MG24B220F1536IM48",
-      "interface": "swd",
-      "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/build/demo/base/sunflower.out",
-      "runToEntryPoint": "main",
-      "preLaunchTask": "Starter: build demo"
-    },
-    // Deep-sleep comparison: demo peripherals are disabled to allow EM2.
-    {
-      "name": "Starter: debug em2 (BRD4187C)",
-      "type": "cortex-debug",
-      "request": "launch",
-      "servertype": "jlink",
-      "device": "EFR32MG24B220F1536IM48",
-      "interface": "swd",
-      "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/build/em2/base/sunflower.out",
-      "runToEntryPoint": "main",
-      "preLaunchTask": "Starter: build em2"
-    },
-    // Light-sleep comparison: the application explicitly requests EM1.
-    {
-      "name": "Starter: debug em1 (BRD4187C)",
-      "type": "cortex-debug",
-      "request": "launch",
-      "servertype": "jlink",
-      "device": "EFR32MG24B220F1536IM48",
-      "interface": "swd",
-      "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/build/em1/base/sunflower.out",
-      "runToEntryPoint": "main",
-      "preLaunchTask": "Starter: build em1"
-    },
-    // Awake comparison: sleep is disabled while the same periodic workload runs.
-    {
-      "name": "Starter: debug awake (BRD4187C)",
-      "type": "cortex-debug",
-      "request": "launch",
-      "servertype": "jlink",
-      "device": "EFR32MG24B220F1536IM48",
+      "device": "EFR32BG22C224F512GM40",
       "interface": "swd",
       "cwd": "${workspaceFolder}",
       "executable": "${workspaceFolder}/build/awake/base/sunflower.out",
       "runToEntryPoint": "main",
-      "preLaunchTask": "Starter: build awake"
+      "preLaunchTask": "Sunflower: build awake"
+    },
+    // Light-sleep comparison: the application explicitly requests EM1.
+    {
+      "name": "Sunflower: debug em1 (BGM220P)",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "jlink",
+      "device": "EFR32BG22C224F512GM40",
+      "interface": "swd",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/build/em1/base/sunflower.out",
+      "runToEntryPoint": "main",
+      "preLaunchTask": "Sunflower: build em1"
+    },
+    // Deep-sleep comparison: EM2 permitted. EM2 debug is off in the .slcp, so the
+    // debugger can drop the connection while the chip sleeps.
+    {
+      "name": "Sunflower: debug em2 (BGM220P)",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "jlink",
+      "device": "EFR32BG22C224F512GM40",
+      "interface": "swd",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/build/em2/base/sunflower.out",
+      "runToEntryPoint": "main",
+      "preLaunchTask": "Sunflower: build em2"
     }
   ]
 }

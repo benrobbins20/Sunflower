@@ -34,6 +34,8 @@
 /* IADC battery voltage: 300k/100k divider, V_BAT/4 (4.2 V -> 1.05 V) */
 #define VBAT_SENSE_PORT gpioPortA  /* module pin 11 */
 #define VBAT_SENSE_PIN  4
+/* battery mV = pin mV * (R_TOP + R_BOT) / R_BOT = (300k + 100k) / 100k */
+#define VBAT_DIVIDER_RATIO 4u
 
 /* TPS22918 load switch enable (LD_SW_ON), push-pull output */
 #define LOAD_SW_EN_PORT gpioPortB  /* module pin 5 */

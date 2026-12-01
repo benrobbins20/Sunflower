@@ -13,6 +13,7 @@ void servo_init(void);
 void servo_set_us(servo_t servo, uint16_t pulse_us);
 void servo_set_angle(servo_t servo, uint8_t angle_deg);
 void servo_set_target_angle(servo_t servo, uint8_t angle_deg);
+uint8_t servo_get_target_angle(servo_t servo);
 void servo_ramp_step(void);
 void servo_disable(void);
 

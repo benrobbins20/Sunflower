@@ -117,6 +117,14 @@ void servo_set_target_angle(servo_t servo, uint8_t angle_deg) {
 	}
 }
 
+// last commanded target angle (set by the tracker, BLE, or the test sweep)
+uint8_t servo_get_target_angle(servo_t servo) {
+	if (servo < SERVO_COUNT) {
+		return target_angle[servo];
+	}
+	return 90u;   // invalid servo: report center
+}
+
 void servo_ramp_step(void) {
 	for (servo_t i = 0; i < SERVO_COUNT; i++) {
 		// nothing to do

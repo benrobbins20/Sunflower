@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "app.h"
 #include "app_config.h"
-#include "workload.h"
 #include "em_core.h"
 #include "sl_sleeptimer.h"
 #include "sl_status.h"
@@ -16,6 +15,8 @@
 #include "sl_bt_api.h"
 #include "app_assert.h"
 #include "gatt_db.h"   /* generated from config/btconf/gatt_configuration.btconf */
+#include "photo.h"
+#include "tracker.h"
 
 /* Timers post work; the main loop owns processing. Keep handles alive globally. */
 static sl_sleeptimer_timer_handle_t period_timer;
@@ -26,7 +27,7 @@ volatile app_stats_t app_stats;
 
 /* 1 = print the INA237 readings every second over RTT. 0 = still read them into
  * the ina_* variables below (watch them in the debugger/Commander), but don't print. */
-#define APP_LOG_INA 0
+#define APP_LOG_INA 1
 
 static int ina_rc;
 static volatile float ina_bus_mv, ina_shunt_uv, ina_current_ma, ina_power_mw, ina_temp_c;
@@ -38,8 +39,9 @@ static sl_sleeptimer_timer_handle_t servo_timer;
 static volatile bool servo_pending;
 static uint32_t servo_test_seconds;
 static uint8_t servo_test_target = 90;
-/* The test sweep runs until a phone connects; then Bluetooth owns the targets. */
-static bool servo_test_enabled = true;
+/* The test sweep runs until a phone connects; then Bluetooth owns the targets.
+ * Off for the baseline current measurement: set back to true to sweep again. */
+static bool servo_test_enabled = false;
 
 /* Bluetooth advertising set, allocated by the stack at boot. */
 static uint8_t advertising_set_handle = 0xff;
@@ -51,22 +53,6 @@ static void servo_elapsed(sl_sleeptimer_timer_handle_t *timer, void *data)
 	/* Interrupt context: only post the work. Missed ticks coalesce into one step. */
 	servo_pending = true;
 }
-
-#if APP_MODE == APP_MODE_DEMO
-/* Animation uses a single pending flag; workload uses a bounded event count. */
-static sl_sleeptimer_timer_handle_t breath_timer;
-static volatile bool breath_pending;
-static uint8_t breath_duty;
-static bool breath_rising = true;
-
-static void breath_elapsed(sl_sleeptimer_timer_handle_t *timer, void *data)
-{
-	(void)timer;
-	(void)data;
-	/* Coalesce delayed updates instead of replaying them in a burst. */
-	breath_pending = true;
-}
-#endif
 
 static void period_elapsed(sl_sleeptimer_timer_handle_t *timer, void *data)
 {
@@ -100,6 +86,8 @@ void app_init(void)
 	// IADC: FSRCO clock, VDD reference, single conversions
 	adc_init();
 
+	photo_init();
+
 	/* Debug: read the ID registers directly, before the driver checks them. */
 	uint8_t raw[2] = {0, 0};
 	int id_rc = i2c_bus_read_reg(INA237_ADDR_DEFAULT, 0x3E, raw, 2);   /* MFG_ID */
@@ -115,12 +103,16 @@ void app_init(void)
 	/* TPS22918 load switch (LD_SW_ON, PB01) powers the servo 5 V rail: turn it on first.
 	 * TODO: move into a power/load-switch driver (on/off around moves to save energy). */
 	CMU_ClockEnable(cmuClock_GPIO, true);
+	/* 1 = servo 5 V rail on. For a baseline current measurement, set 0 (rail off). */
 	GPIO_PinModeSet(LOAD_SW_EN_PORT, LOAD_SW_EN_PIN, gpioModePushPull, 1);
 	printf("Load switch on (PB01)\r\n");
 
 	/* Servos: TIMER1 PWM on PB03/PB04, both start centred at 90 deg. */
 	servo_init();
 	printf("Servo init: 50 Hz on PB03/PB04, center 90 deg\r\n");
+
+	/* Tracker: steps the servos toward the brighter side once per period. */
+	tracker_init();
 
 	if (status == SL_STATUS_OK) {
 		status = sl_sleeptimer_start_periodic_timer_ms(
@@ -130,14 +122,8 @@ void app_init(void)
 		status = sl_sleeptimer_start_periodic_timer_ms(
 				&servo_timer, SERVO_RAMP_MS, servo_elapsed, NULL, 0, 0);
 	}
-#if APP_MODE == APP_MODE_DEMO
-	/* This timer changes brightness; the hardware PWM timer supplies the carrier. */
-	if (status == SL_STATUS_OK) {
-		status = sl_sleeptimer_start_periodic_timer_ms(
-				&breath_timer, APP_LED_BREATH_STEP_MS, breath_elapsed, NULL, 0, 0);
-	}
-#endif
-	/* Latch startup failures so the sleep hooks leave the CPU available to debug. */
+
+	// Latch startup failures so the sleep hooks leave the CPU available to debug
 	app_stats.init_status = status;
 	init_failed = status != SL_STATUS_OK;
 }
@@ -145,14 +131,9 @@ void app_init(void)
 void app_process_action(void)
 {
 	// macro for irqState: saves the interrupt on/off state
-	// 
 	CORE_DECLARE_IRQ_STATE;
 	bool run_job;
 	bool run_servo;
-
-#if APP_MODE == APP_MODE_DEMO
-	bool run_breath;
-#endif
 
 	/* Read + decrement is a transaction. Volatile alone cannot protect it. */
 	CORE_ENTER_ATOMIC();
@@ -162,26 +143,7 @@ void app_process_action(void)
 	}
 	run_servo = servo_pending;
 	servo_pending = false;
-
-#if APP_MODE == APP_MODE_DEMO
-	run_breath = breath_pending;
-	breath_pending = false;
-#endif
 	CORE_EXIT_ATOMIC();
-
-#if APP_MODE == APP_MODE_DEMO
-	if (run_breath) {
-		/* One percentage point per update; reverse at 100% and 0%. */
-		if (breath_rising) {
-			if (++breath_duty == 100u) {
-				breath_rising = false;
-			}
-		} else if (--breath_duty == 0u) {
-			breath_rising = true;
-		}
-		kit_demo_set_led_duty(breath_duty);
-	}
-#endif
 
 	if (run_servo) {
 		/* Move each servo 1 deg toward its target (50 deg/s). */
@@ -219,14 +181,29 @@ void app_process_action(void)
 #endif
 		}
 
-		// ADC test: photodiode 1 and battery sense pin, in mV
-		uint32_t pd1_mv, vbat_mv;
-		if (adc_read_mV(PHOTO_1_PORT, PHOTO_1_PIN, &pd1_mv) == ADC_OK
-				&& adc_read_mV(VBAT_SENSE_PORT, VBAT_SENSE_PIN, &vbat_mv) == ADC_OK) {
-			printf("PD1: %lu mV, VBAT: %lu mV\r\n", (unsigned long)pd1_mv, (unsigned long)vbat_mv);
+		// photodiodes: reads all 4 into photo_mv[] and prints one line
+		photo_dump();
+
+		// tracker: step the servos toward the brighter side
+		if (tracker_step()) {
+			printf("Track: pan %u, tilt %u deg\r\n",
+				(unsigned)servo_get_target_angle(SERVO_1),
+				(unsigned)servo_get_target_angle(SERVO_2)
+			);
 		}
+
+		// battery: pin voltage through the 300k/100k divider (until vbat.c exists)
+		uint32_t vbat_pin_mv;
+		int vbat_rc = adc_read_mV(VBAT_SENSE_PORT, VBAT_SENSE_PIN, ADC_CONFIG_SLOW, &vbat_pin_mv);
+		if (vbat_rc == ADC_OK) {
+			printf("VBAT: %lu mV (pin %lu mV)\r\n",
+				(unsigned long)(vbat_pin_mv * VBAT_DIVIDER_RATIO),
+				(unsigned long)vbat_pin_mv
+			);
+		}
+
 		else {
-			printf("ADC read failed\r\n");
+			printf("VBAT read failed: rc=%d\r\n", vbat_rc);
 		}
 
 		/* Debug: how long the job took (sleeptimer ticks, 32768/s) and how many have run. */

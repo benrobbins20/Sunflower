@@ -6,11 +6,13 @@
 #include "em_iadc.h"
 #include <stdbool.h>
 
-#define ADC_SRC_CLK_HZ      20000000u // 20MHz CLK_SRC_ADC using FSRCO (can sleep EM2 for adc reads)
-#define ADC_CLK_HZ          10000000u // 10MHz max clock frequency with SCHED0 prescaler
-#define ADC_VREF_MV         3300u // 3.3V rail
-#define ADC_MAX_COUNT       4095u // 12-bit ADC
-#define ADC_TIMEOUT_LOOPS   100000u // conversion timeout loops
+#define ADC_SRC_CLK_HZ          20000000u // 20MHz CLK_SRC_ADC using FSRCO (can sleep EM2 for adc reads)
+#define ADC_FAST_CLK_HZ         10000000u  // 10Mhz
+#define ADC_SLOW_CLK_HZ         1000000u  // 1MHz
+#define ADC_VREF_MV             3300u // 3.3V rail
+#define ADC_MAX_COUNT           4095u // 12-bit ADC
+#define ADC_TIMEOUT_LOOPS       100000u // conversion timeout loops
+#define ADC_SETTLE_CONVERSIONS  1u   // throwaway conversions after switching pins (raise if VBAT still tracks PD1)
 
 
 void adc_init(void) {
@@ -39,20 +41,36 @@ void adc_init(void) {
         0 // 0 uses CMU's clock eg: CMU_ClockFreqGet(IADC_CMU_CLOCK(iadc));
     ); 
 
-    // config 0: VDD reference, full scale = 3.3 V, gain 1x, OSR x2
-    all_configs.configs[0].reference = iadcCfgReferenceVddx;
-    all_configs.configs[0].vRef = ADC_VREF_MV;
-    all_configs.configs[0].analogGain = iadcCfgAnalogGain1x;
-    all_configs.configs[0].osrHighSpeed = iadcCfgOsrHighSpeed2x;
+    // config 0: VDD reference, full scale = 3.3 V, gain 1x, OSR x2, slow clock
+    all_configs.configs[ADC_CONFIG_SLOW].reference = iadcCfgReferenceVddx;
+    all_configs.configs[ADC_CONFIG_SLOW].vRef = ADC_VREF_MV;
+    all_configs.configs[ADC_CONFIG_SLOW].analogGain = iadcCfgAnalogGain1x;
+    all_configs.configs[ADC_CONFIG_SLOW].osrHighSpeed = iadcCfgOsrHighSpeed2x;
 
     // 2nd prescaler (SCHED0)
-    all_configs.configs[0].adcClkPrescale = IADC_calcAdcClkPrescale(
+    all_configs.configs[ADC_CONFIG_SLOW].adcClkPrescale = IADC_calcAdcClkPrescale(
         IADC0, 
-        ADC_CLK_HZ,
+        ADC_SLOW_CLK_HZ,
         0, 
         iadcCfgModeNormal,
         init.srcClkPrescale
     );
+
+    // config 1: fast clock
+    all_configs.configs[ADC_CONFIG_FAST].reference = iadcCfgReferenceVddx;
+    all_configs.configs[ADC_CONFIG_FAST].vRef = ADC_VREF_MV;
+    all_configs.configs[ADC_CONFIG_FAST].analogGain = iadcCfgAnalogGain1x;
+    all_configs.configs[ADC_CONFIG_FAST].osrHighSpeed = iadcCfgOsrHighSpeed2x;
+
+    // 2nd prescaler (SCHED1)
+    all_configs.configs[ADC_CONFIG_FAST].adcClkPrescale = IADC_calcAdcClkPrescale(
+        IADC0, 
+        ADC_FAST_CLK_HZ,
+        0, 
+        iadcCfgModeNormal,
+        init.srcClkPrescale
+    );
+
 
     // single-conversion mode: one result per start command
     IADC_InitSingle_t single = IADC_INITSINGLE_DEFAULT;
@@ -89,16 +107,8 @@ static void adc_alloc_bus(GPIO_Port_TypeDef port, uint8_t pin) {
     }
 }
 
-int adc_read_mV(GPIO_Port_TypeDef port, uint8_t pin, /*out*/ uint32_t *mv) {
-
-    // connect abus to ADC0
-    adc_alloc_bus(port, pin);
-
-    // single ended input (non-differential signal), route pin to positive input, negative = GND
-    IADC_SingleInput_t input = IADC_SINGLEINPUT_DEFAULT;
-    input.posInput = IADC_portPinToPosInput(port, pin);
-    input.negInput = iadcNegInputGnd;
-    IADC_updateSingleInput(IADC0, &input);
+// one single conversion on the currently selected input, raw counts out
+static int adc_convert_once(/*out*/ uint32_t *counts) {
 
     // start conversion
     IADC_command(IADC0, iadcCmdStartSingle);
@@ -113,7 +123,31 @@ int adc_read_mV(GPIO_Port_TypeDef port, uint8_t pin, /*out*/ uint32_t *mv) {
     }
 
     // pop raw counts from FIFO queue
-    uint32_t counts = IADC_pullSingleFifoResult(IADC0).data;
+    *counts = IADC_pullSingleFifoResult(IADC0).data;
+    return ADC_OK;
+}
+
+int adc_read_mV(GPIO_Port_TypeDef port, uint8_t pin, adc_config_t cfg, /*out*/ uint32_t *mv) {
+
+    // connect abus to ADC0
+    adc_alloc_bus(port, pin);
+
+    // single ended input (non-differential signal), route pin to positive input, negative = GND
+    IADC_SingleInput_t input = IADC_SINGLEINPUT_DEFAULT;
+    input.posInput = IADC_portPinToPosInput(port, pin);
+    input.negInput = iadcNegInputGnd;
+
+    // pick the config slot based on the config arg
+    input.configId = (uint8_t)cfg;
+
+    IADC_updateSingleInput(IADC0, &input);
+
+    uint32_t counts = 0u;
+    for (uint32_t i = 0u; i <= ADC_SETTLE_CONVERSIONS; i++) {
+        if (adc_convert_once(&counts) != ADC_OK) {
+            return ADC_TIMEOUT;
+        }
+    }
 
     /* convert raw counts to mV 
     (counts / MAX) × 3300 == (counts * 3300) / MAX
