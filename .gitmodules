@@ -1,0 +1,3 @@
+[submodule "Software/ui"]
+	path = Software/ui
+	url = https://github.com/jumazer/Sunflower-Android.git
