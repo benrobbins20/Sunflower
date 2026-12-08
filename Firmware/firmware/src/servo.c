@@ -27,6 +27,9 @@
 static uint32_t timer_frequency_hz;
 static uint8_t current_angle[SERVO_COUNT] = {90, 90};
 static uint8_t target_angle[SERVO_COUNT]  = {90, 90};
+static bool servo_active = false;        // PWM + load switch on
+static uint8_t servo_idle_ticks = 0;     // ramp ticks spent at target
+#define SERVO_HOLD_TICKS 25u             // 25 x 20 ms = 500 ms hold before power-off
 
 
 void servo_init(void) {
@@ -40,6 +43,8 @@ void servo_init(void) {
     sl_power_manager_add_em_requirement(SL_POWER_MANAGER_EM1);
 
     CMU_ClockEnable(cmuClock_GPIO, true);
+    // TPS22918 load switch (servo 5 V rail): owned here so power follows the PWM
+    GPIO_PinModeSet(LOAD_SW_EN_PORT, LOAD_SW_EN_PIN, gpioModePushPull, 1);
     CMU_ClockEnable(SERVO_TIMER_CLOCK, true);
 
     GPIO_PinModeSet(SERVO_1_PORT, SERVO_1_PIN, gpioModePushPull, 0);
@@ -71,6 +76,7 @@ void servo_init(void) {
     servo_set_us(SERVO_2, SERVO_CENTER_US);
 
     TIMER_Enable(SERVO_TIMER, true);
+    servo_active = true;   // powered at boot so the servos settle at 90 deg, then idle shutdown
 }
 
 void servo_set_us(servo_t servo, uint16_t pulse_us) {
@@ -113,7 +119,10 @@ void servo_set_target_angle(servo_t servo, uint8_t angle_deg) {
 		angle_deg = 180;
 	}
 	if (servo < SERVO_COUNT) {
-		target_angle[servo] = angle_deg;
+		if (target_angle[servo] != angle_deg) {
+			target_angle[servo] = angle_deg;
+			servo_enable();   // new target: power up (no-op if already on)
+		}
 	}
 }
 
@@ -145,11 +154,40 @@ void servo_ramp_step(void) {
 		}
 		servo_set_angle(i, current_angle[i]);
 	}
+
+	// at target: hold a little so the servo physically arrives, then power off
+	bool moving = (current_angle[SERVO_1] != target_angle[SERVO_1]) ||
+	              (current_angle[SERVO_2] != target_angle[SERVO_2]);
+	if (moving) {
+		servo_idle_ticks = 0;
+	} else if (servo_active && ++servo_idle_ticks >= SERVO_HOLD_TICKS) {
+		servo_disable();
+	}
 }
 
+// Power the servos: keep HF clock (EM1), load switch on, PWM back on the pins
+void servo_enable(void) {
+    if (servo_active) return;
+    sl_power_manager_add_em_requirement(SL_POWER_MANAGER_EM1);
+    GPIO_PinOutSet(LOAD_SW_EN_PORT, LOAD_SW_EN_PIN);
+    GPIO->TIMERROUTE[SERVO_TIMER_INDEX].ROUTEEN = GPIO_TIMER_ROUTEEN_CC0PEN | GPIO_TIMER_ROUTEEN_CC1PEN;
+    TIMER_Enable(SERVO_TIMER, true);
+    servo_idle_ticks = 0;
+    servo_active = true;
+}
+
+// Unpower the servos: PWM off, pins low, load switch off, allow EM2
 void servo_disable(void) {
+    if (!servo_active) return;
     TIMER_Enable(SERVO_TIMER, false);
+    GPIO->TIMERROUTE[SERVO_TIMER_INDEX].ROUTEEN = 0;   // pins back to plain GPIO so they can go low
     GPIO_PinOutClear(SERVO_1_PORT, SERVO_1_PIN);
     GPIO_PinOutClear(SERVO_2_PORT, SERVO_2_PIN);
+    GPIO_PinOutClear(LOAD_SW_EN_PORT, LOAD_SW_EN_PIN);
     sl_power_manager_remove_em_requirement(SL_POWER_MANAGER_EM1);
+    servo_active = false;
+}
+
+bool servo_is_active(void) {
+    return servo_active;
 }

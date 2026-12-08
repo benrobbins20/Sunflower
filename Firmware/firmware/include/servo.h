@@ -2,6 +2,7 @@
 #ifndef SERVO_H
 #define SERVO_H
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef enum {
 	SERVO_1 = 0,
@@ -16,5 +17,7 @@ void servo_set_target_angle(servo_t servo, uint8_t angle_deg);
 uint8_t servo_get_target_angle(servo_t servo);
 void servo_ramp_step(void);
 void servo_disable(void);
+void servo_enable(void);
+bool servo_is_active(void);
 
 #endif // SERVO_H

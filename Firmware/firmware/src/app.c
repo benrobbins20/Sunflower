@@ -42,11 +42,15 @@ volatile app_stats_t app_stats;
  *   Photodiodes     gattdb_photodiodes  R    4 x f32: mV, PD1..PD4        photo_mv[]
  *   Battery         gattdb_battery      R    1 x f32: mV                  vbat_mv
  * ================================================================================= */
-static bool ui_manual_mode = false; // slider button in ui to turn on manual control
-static float vbat_mv;               // battery mV, set by the 1 s job
-volatile uint32_t photo_mv[PHOTO_COUNT]; // photodiode mV, filled by photo.c, used by tracker.c (extern in photo.h)
-static int ina_rc;
-static volatile float ina_bus_mv, ina_shunt_uv, ina_current_ma, ina_power_mw, ina_temp_c;
+static bool ui_manual_mode = false;                               // app writes Mode: slider turns on manual control
+static float vbat_mv;                                             // battery mV, set by the 1 s job
+volatile uint32_t photo_mv[PHOTO_COUNT];                          // photodiode mV, filled by photo.c, used by tracker.c
+static volatile float ina_bus_mv, ina_current_ma, ina_power_mw;   // INA237 panel mV, mA, mW
+/* ================================================================================= */
+
+// INA237 internal state: not sent to the app
+static int ina_rc;                                                // init result: reads + publish skipped unless I2C_BUS_OK
+static volatile float ina_shunt_uv, ina_temp_c;                   // debug only: printed/dumped, not published
 
 #define SERVO_RAMP_MS        20u
 #define SERVO_TEST_PERIOD_S  5u
@@ -117,6 +121,20 @@ static void ble_publish(void)
 	(void)sl_bt_gatt_server_write_attribute_value(gattdb_battery, 0, sizeof vb, vb);
 }
 
+// 20 ms ramp timer runs only while the servos are powered (otherwise 50 wakeups/s for nothing)
+static void servo_timer_update(void)
+{
+	bool running = false;
+	sl_sleeptimer_is_timer_running(&servo_timer, &running);
+	if (servo_is_active() && !running) {
+		sl_sleeptimer_start_periodic_timer_ms(&servo_timer, SERVO_RAMP_MS, servo_elapsed, NULL, 0, 0);
+		printf("Servo power on\r\n");
+	} else if (!servo_is_active() && running) {
+		sl_sleeptimer_stop_timer(&servo_timer);
+		printf("Servo power off\r\n");
+	}
+}
+
 void app_init(void)
 {
 	printf("Sunflower boot\r\n");
@@ -148,13 +166,6 @@ void app_init(void)
 	ina_rc = ina237_init(INA237_ADDR_DEFAULT, 0.100f, 0.4f);  /* Sunflower PCB: 100 mOhm shunt, 0.4 A max */
 	/* 0 = OK; -1 NACK (wrong address / unpowered), -2 bus error, -3 timeout, -10 not an INA237. */
 	printf("INA237 init: %d\r\n", ina_rc);
-
-	/* TPS22918 load switch (LD_SW_ON, PB01) powers the servo 5 V rail: turn it on first.
-	 * TODO: move into a power/load-switch driver (on/off around moves to save energy). */
-	CMU_ClockEnable(cmuClock_GPIO, true);
-	/* 1 = servo 5 V rail on. For a baseline current measurement, set 0 (rail off). */
-	GPIO_PinModeSet(LOAD_SW_EN_PORT, LOAD_SW_EN_PIN, gpioModePushPull, 1);
-	printf("Load switch on (PB01)\r\n");
 
 	/* Servos: TIMER1 PWM on PB03/PB04, both start centred at 90 deg. */
 	servo_init();
@@ -197,6 +208,7 @@ void app_process_action(void)
 	if (run_servo) {
 		/* Move each servo 1 deg toward its target (50 deg/s). */
 		servo_ramp_step();
+		servo_timer_update();          // stop the ramp timer once servos power off
 	}
 
 	if (run_job) {
@@ -258,6 +270,7 @@ void app_process_action(void)
 
 		// BLE: publish INA, photodiodes and servo angles for the app
 		ble_publish();
+		servo_timer_update();          // start the ramp timer if the tracker/test sweep set a new target
 
 		/* Debug: how long the job took (sleeptimer ticks, 32768/s) and how many have run. */
 		app_stats.last_job_ticks = sl_sleeptimer_get_tick_count() - start;
@@ -383,6 +396,7 @@ void sl_bt_on_event(sl_bt_msg_t *evt)
 					servo_set_target_angle(SERVO_2, angle);
 					printf("BLE Servo B target: %u deg\r\n", (unsigned)angle);
 				}
+				servo_timer_update();      // phone set a new target: start the ramp timer
 			} else {
 				printf("BLE write to unhandled attribute %u\r\n", (unsigned)att);
 			}
