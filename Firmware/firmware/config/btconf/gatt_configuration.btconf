@@ -77,9 +77,9 @@
 
   <!--Sunflower Control-->
   <service advertise="false" name="Sunflower Control" requirement="mandatory" sourceId="" type="primary" uuid="3cdac709-8c5f-4076-b4a3-1ab13fa4a390">
-    <informativeText>Writable characteristics like manual control</informativeText>
+    <informativeText>Sunflower app interface: manual control (write) and telemetry (read)</informativeText>
 
-    <!--Servo A-->
+    <!--Servo A (pan, SERVO_1): 1 byte, 0-180 deg-->
     <characteristic const="false" id="servo_a" name="Servo A" sourceId="" uuid="bb72f181-1f2d-4205-8edf-776ffd522cf4">
       <informativeText>initialize at 90 degrees</informativeText>
       <value length="1" type="hex" variable_length="false">5A</value>
@@ -89,13 +89,50 @@
       </properties>
     </characteristic>
 
-    <!--Servo B-->
+    <!--Servo B (tilt, SERVO_2): 1 byte, 0-180 deg-->
     <characteristic const="false" id="servo_b" name="Servo B" sourceId="" uuid="0c8fd32b-3e6f-49e1-b855-405d6a1c376e">
       <informativeText>initialize at 90 degrees</informativeText>
       <value length="1" type="hex" variable_length="false">5A</value>
       <properties>
         <read authenticated="false" bonded="false" encrypted="false"/>
         <write authenticated="false" bonded="false" encrypted="false"/>
+      </properties>
+    </characteristic>
+
+    <!--Mode: 1 byte, 0 = auto (photodiode tracker), 1 = manual (app sets Servo A/B)-->
+    <characteristic const="false" id="mode" name="Mode" sourceId="" uuid="e8420e6b-46e9-46ce-9bdd-bf2979cd871f">
+      <informativeText>App manual-control switch. Firmware returns to auto on disconnect.</informativeText>
+      <value length="1" type="hex" variable_length="false">00</value>
+      <properties>
+        <read authenticated="false" bonded="false" encrypted="false"/>
+        <write authenticated="false" bonded="false" encrypted="false"/>
+      </properties>
+    </characteristic>
+
+    <!--INA Monitor: 3 x float32 LE = bus mV, current mA, power mW (UUID = app's solarUuid)-->
+    <characteristic const="false" id="ina_monitor" name="INA Monitor" sourceId="" uuid="5c6dbda8-3fa5-437c-9f24-132d3069e5d9">
+      <informativeText>INA237 panel measurement, updated by firmware every 1 s</informativeText>
+      <value length="12" type="hex" variable_length="false">000000000000000000000000</value>
+      <properties>
+        <read authenticated="false" bonded="false" encrypted="false"/>
+      </properties>
+    </characteristic>
+
+    <!--Photodiodes: 4 x float32 LE, mV, PD1..PD4 (UUID = app's photodiodesUuid)-->
+    <characteristic const="false" id="photodiodes" name="Photodiodes" sourceId="" uuid="dde2068c-516c-4580-8ec3-2fb67929e372">
+      <informativeText>Photodiode readings, updated by firmware every 1 s</informativeText>
+      <value length="16" type="hex" variable_length="false">00000000000000000000000000000000</value>
+      <properties>
+        <read authenticated="false" bonded="false" encrypted="false"/>
+      </properties>
+    </characteristic>
+
+    <!--Battery: 1 x float32 LE, mV (VBAT through 300k/100k divider)-->
+    <characteristic const="false" id="battery" name="Battery" sourceId="" uuid="205f066d-5d7d-4d8a-9929-e7eef2a62cf5">
+      <informativeText>Battery voltage, updated by firmware every 1 s</informativeText>
+      <value length="4" type="hex" variable_length="false">00000000</value>
+      <properties>
+        <read authenticated="false" bonded="false" encrypted="false"/>
       </properties>
     </characteristic>
   </service>

@@ -5,6 +5,7 @@
 #include "sl_sleeptimer.h"
 #include "sl_status.h"
 #include <stdio.h>
+#include <string.h>
 #include "i2c_bus.h"
 #include "ina237.h"
 #include "servo.h"
@@ -29,21 +30,35 @@ volatile app_stats_t app_stats;
  * the ina_* variables below (watch them in the debugger/Commander), but don't print. */
 #define APP_LOG_INA 1
 
+/* ======================= UI (BLE) interface ======================================
+ * Everything the Android app can read or write. Service 3cdac709-8c5f-4076-b4a3-1ab13fa4a390.
+ * Firmware -> app: ble_publish(), once per second.  App -> firmware: sl_bt_on_event().
+ *
+ *   Characteristic  GATT handle         Dir  Format (LE)                  Variable
+ *   Servo A (pan)   gattdb_servo_a      R/W  u8, 0-180 deg                servo.c target angle
+ *   Servo B (tilt)  gattdb_servo_b      R/W  u8, 0-180 deg                servo.c target angle
+ *   Mode            gattdb_mode         R/W  u8, 0 = auto, 1 = manual     ui_manual_mode
+ *   INA Monitor     gattdb_ina_monitor  R    3 x f32: mV, mA, mW          ina_bus_mv, ina_current_ma, ina_power_mw
+ *   Photodiodes     gattdb_photodiodes  R    4 x f32: mV, PD1..PD4        photo_mv[]
+ *   Battery         gattdb_battery      R    1 x f32: mV                  vbat_mv
+ * ================================================================================= */
+static bool ui_manual_mode = false; // slider button in ui to turn on manual control
+static float vbat_mv;               // battery mV, set by the 1 s job
+volatile uint32_t photo_mv[PHOTO_COUNT]; // photodiode mV, filled by photo.c, used by tracker.c (extern in photo.h)
 static int ina_rc;
 static volatile float ina_bus_mv, ina_shunt_uv, ina_current_ma, ina_power_mw, ina_temp_c;
 
-/* Servo ramp: the 20 ms timer only sets a flag; the main loop calls servo_ramp_step(). */
 #define SERVO_RAMP_MS        20u
-#define SERVO_TEST_PERIOD_S  5u    /* test sweep: flip the target between 0 and 180 deg */
+#define SERVO_TEST_PERIOD_S  5u
 static sl_sleeptimer_timer_handle_t servo_timer;
 static volatile bool servo_pending;
 static uint32_t servo_test_seconds;
 static uint8_t servo_test_target = 90;
-/* The test sweep runs until a phone connects; then Bluetooth owns the targets.
- * Off for the baseline current measurement: set back to true to sweep again. */
+
+// sweep servos for testing (off)
 static bool servo_test_enabled = false;
 
-/* Bluetooth advertising set, allocated by the stack at boot. */
+
 static uint8_t advertising_set_handle = 0xff;
 
 static void servo_elapsed(sl_sleeptimer_timer_handle_t *timer, void *data)
@@ -66,6 +81,40 @@ static void period_elapsed(sl_sleeptimer_timer_handle_t *timer, void *data)
 		++app_stats.dropped_events;
 	}
 	/* Interrupt context: no processing, printing, blocking I/O, or sleep call. */
+}
+
+/* Copy the latest readings into the GATT database so the app can read them.
+ * Local writes only: the stack answers the phone's reads from these values.
+ * Status is ignored on purpose: before the BLE boot event these calls fail harmlessly. */
+static void ble_publish(void)
+{
+	/* INA Monitor: 3 x float32 LE, same units as the RTT logger: mV, mA, mW. */
+	if (ina_rc == I2C_BUS_OK) {
+		float ina[3] = { ina_bus_mv, ina_current_ma, ina_power_mw };
+		uint8_t buf[sizeof ina];
+		memcpy(buf, ina, sizeof ina);
+		(void)sl_bt_gatt_server_write_attribute_value(gattdb_ina_monitor, 0, sizeof buf, buf);
+	}
+
+	/* Photodiodes: 4 x float32 LE, mV (photo_mv[] from photo_dump()). */
+	float pd[PHOTO_COUNT];
+	for (int i = 0; i < PHOTO_COUNT; ++i) {
+		pd[i] = (float)photo_mv[i];
+	}
+	uint8_t pd_buf[sizeof pd];
+	memcpy(pd_buf, pd, sizeof pd);
+	(void)sl_bt_gatt_server_write_attribute_value(gattdb_photodiodes, 0, sizeof pd_buf, pd_buf);
+
+	/* Servo A/B: current target angle, so the app reads real positions on connect. */
+	uint8_t a = servo_get_target_angle(SERVO_1);
+	uint8_t b = servo_get_target_angle(SERVO_2);
+	(void)sl_bt_gatt_server_write_attribute_value(gattdb_servo_a, 0, 1, &a);
+	(void)sl_bt_gatt_server_write_attribute_value(gattdb_servo_b, 0, 1, &b);
+
+	// Battery: 1 x float32 LE, mV
+	uint8_t vb[sizeof vbat_mv];
+	memcpy(vb, &vbat_mv, sizeof vb);
+	(void)sl_bt_gatt_server_write_attribute_value(gattdb_battery, 0, sizeof vb, vb);
 }
 
 void app_init(void)
@@ -185,7 +234,7 @@ void app_process_action(void)
 		photo_dump();
 
 		// tracker: step the servos toward the brighter side
-		if (tracker_step()) {
+		if (!ui_manual_mode && tracker_step()) {
 			printf("Track: pan %u, tilt %u deg\r\n",
 				(unsigned)servo_get_target_angle(SERVO_1),
 				(unsigned)servo_get_target_angle(SERVO_2)
@@ -196,6 +245,7 @@ void app_process_action(void)
 		uint32_t vbat_pin_mv;
 		int vbat_rc = adc_read_mV(VBAT_SENSE_PORT, VBAT_SENSE_PIN, ADC_CONFIG_SLOW, &vbat_pin_mv);
 		if (vbat_rc == ADC_OK) {
+			vbat_mv = (float)(vbat_pin_mv * VBAT_DIVIDER_RATIO); // published by ble_publish()
 			printf("VBAT: %lu mV (pin %lu mV)\r\n",
 				(unsigned long)(vbat_pin_mv * VBAT_DIVIDER_RATIO),
 				(unsigned long)vbat_pin_mv
@@ -205,6 +255,9 @@ void app_process_action(void)
 		else {
 			printf("VBAT read failed: rc=%d\r\n", vbat_rc);
 		}
+
+		// BLE: publish INA, photodiodes and servo angles for the app
+		ble_publish();
 
 		/* Debug: how long the job took (sleeptimer ticks, 32768/s) and how many have run. */
 		app_stats.last_job_ticks = sl_sleeptimer_get_tick_count() - start;
@@ -291,6 +344,12 @@ void sl_bt_on_event(sl_bt_msg_t *evt)
 		case sl_bt_evt_connection_closed_id:
 			printf("BLE disconnected, reason 0x%04X\r\n",
 						 (unsigned)evt->data.evt_connection_closed.reason);
+
+			// clear manual mode on disconnect
+			ui_manual_mode = false;
+			uint8_t auto_mode = 0;
+			(void)sl_bt_gatt_server_write_attribute_value(gattdb_mode, 0, 1, &auto_mode);
+
 			/* Advertising stops on connect; restart it so the phone can reconnect. */
 			advertising_start();
 			break;
@@ -299,19 +358,33 @@ void sl_bt_on_event(sl_bt_msg_t *evt)
 		case sl_bt_evt_gatt_server_attribute_value_id: {
 			uint16_t att = evt->data.evt_gatt_server_attribute_value.attribute;
 			uint8_t len = evt->data.evt_gatt_server_attribute_value.value.len;
-			uint8_t angle = evt->data.evt_gatt_server_attribute_value.value.data[0];
+			const uint8_t *data = evt->data.evt_gatt_server_attribute_value.value.data; // read only pointer to the first byte of data
 
-			if (len != 1 || angle > 180u) {
-				printf("BLE write ignored: len %u, value %u\r\n", (unsigned)len, (unsigned)angle);
+			/* Mode: 0 = auto (tracker), 1 = manual (app steers via Servo A/B). */
+			if (att == gattdb_mode) {
+				ui_manual_mode = (len == 1u && data[0] == 1u);
+				printf("BLE mode: %s\r\n", ui_manual_mode ? "manual" : "auto");
 				break;
 			}
-			/* Only set the target: the 20 ms ramp moves the servo there. */
-			if (att == gattdb_servo_a) {
-				servo_set_target_angle(SERVO_1, angle);
-				printf("BLE Servo A target: %u deg\r\n", (unsigned)angle);
-			} else if (att == gattdb_servo_b) {
-				servo_set_target_angle(SERVO_2, angle);
-				printf("BLE Servo B target: %u deg\r\n", (unsigned)angle);
+
+			// Servo A/B: the byte is the target angle, 0-180 deg
+			if (att == gattdb_servo_a || att == gattdb_servo_b) {
+				uint8_t angle = data[0];
+
+				if (len != 1 || angle > 180u) {
+					printf("BLE write ignored: len %u, value %u\r\n", (unsigned)len, (unsigned)angle);
+					break;
+				}
+				/* Only set the target: the 20 ms ramp moves the servo there. */
+				if (att == gattdb_servo_a) {
+					servo_set_target_angle(SERVO_1, angle);
+					printf("BLE Servo A target: %u deg\r\n", (unsigned)angle);
+				} else {
+					servo_set_target_angle(SERVO_2, angle);
+					printf("BLE Servo B target: %u deg\r\n", (unsigned)angle);
+				}
+			} else {
+				printf("BLE write to unhandled attribute %u\r\n", (unsigned)att);
 			}
 			break;
 		}

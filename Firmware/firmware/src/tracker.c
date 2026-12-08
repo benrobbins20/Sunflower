@@ -72,7 +72,7 @@ static bool servo_step(servo_t servo, int dir, int min_deg, int max_deg) {
 
 
 bool tracker_step(void) {
-    // read all pd, access from global photo_mv[] in photo.c
+    // read all pd, access from global photo_mv[] (defined in app.c)
     photo_read_all_mV();
 
     uint32_t tl = photo_mv[TOP_LEFT];

@@ -16,7 +16,7 @@ static const photo_pin_t photo_pins[PHOTO_COUNT] = {
     [PHOTO_4] = { PHOTO_4_PORT, PHOTO_4_PIN },
 };
 
-volatile uint32_t photo_mv[PHOTO_COUNT];
+// photo_mv[] is defined in app.c (UI section): photo.c fills it, tracker.c and BLE read it
 
 
 void photo_init(void) {
