@@ -12,11 +12,14 @@
 #define INA237_ERR_ID        (-10)    /* answered, but MFG_ID != 0x5449 ("TI") or not an INA237 */
 
 /* Check the chip, reset it, select the +-40.96 mV shunt range, program
- * SHUNT_CAL from the shunt value and expected max current, start continuous
- * conversions (16x averaging).
+ * SHUNT_CAL from the shunt value and expected max current, and start one
+ * triggered conversion (16x averaging). The INA237 powers down after each conversion.
  *   Sunflower PCB: ina237_init(0x40, 0.100f, 0.4f)
  *   (the SparkFun breakout carries an INA228, which this driver does not support) */
 int ina237_init(uint8_t addr, float shunt_ohms, float max_current_a);
+
+/* Start the next one-shot conversion; read the results >= ~50 ms later. */
+int ina237_trigger(void);
 
 /* Latest averaged results, converted to real units. */
 int ina237_read_bus_mV(float *mv);        /* VBUS pin to GND               */

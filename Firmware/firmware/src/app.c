@@ -232,6 +232,7 @@ void app_process_action(void)
 			ina237_read_power_mW((float *)&ina_power_mw);
 			ina237_read_die_temp_C((float *)&ina_temp_c);
 			ina237_dump_regs();
+			ina237_trigger();   // next one-shot conversion; INA237 powers down after ~50 ms
 #if APP_LOG_INA
 			/* newlib-nano printf has no %f, so print scaled integers: uA and uW keep small values visible. */
 			printf("INA237: %ld mV  %ld uA  %ld uW  %ld C\r\n",
@@ -341,7 +342,8 @@ void sl_bt_on_event(sl_bt_msg_t *evt)
 			sc = sl_bt_advertiser_create_set(&advertising_set_handle);
 			app_assert_status(sc);
 			/* Interval in 0.625 ms units: 160 = 100 ms. Duration/events 0 = forever. */
-			sc = sl_bt_advertiser_set_timing(advertising_set_handle, 160, 160, 0, 0);
+			// 1600 x 0.625 ms = 1 s advertising interval (was 100 ms): ~10x less radio time while waiting
+			sc = sl_bt_advertiser_set_timing(advertising_set_handle, 1600, 1600, 0, 0);
 			app_assert_status(sc);
 			advertising_start();
 			printf("BLE advertising as \"Sunflower\"\r\n");

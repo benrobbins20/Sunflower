@@ -41,7 +41,7 @@
 
 // tuning
 #define MIN_LIGHT_MV    100     // sum of all 4 PDs below this: too dark, hold
-#define DEADBAND_PCT    5       // halves within this % of each other: balanced, hold
+#define DEADBAND_PCT    10      // halves within this % of each other: balanced, hold (was 5: hunted on noise)
 #define STEP_DEG        2       // degrees per step
 
 // safe servo range: narrow these once the linkage is built so it can't bind

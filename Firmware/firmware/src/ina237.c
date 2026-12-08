@@ -16,6 +16,7 @@
 #define REG_SHUNT_CAL           0x02
 #define REG_ADC_CONFIG          0x01 
 #define ADC_MODE_CONT_ALL       (15u << 12) // [15:12] Fh = Continuous bus voltage, shunt voltage and temperature
+#define ADC_MODE_TRIG_ALL       (7u << 12)  // [15:12] 7h = Triggered (one-shot) bus, shunt and temperature, then power-down
 #define ADC_CONVERSION_TIME     ((5u << 9) | (5u << 6) | (5u << 3)) // [11:9] VBUSCT, [8:6] VSCT, [5:3] TEMPCT, 1052us
 #define ADC_AVG_16              (2u << 0) // [2:0] Average 16 samples
 #define REG_VBUS                0x05 // 16-bit, 3.125 mV/LSB (always positive)
@@ -195,11 +196,17 @@ int ina237_init(uint8_t addr, float shunt_ohms, float max_current_a) {
     rc = write16(REG_SHUNT_CAL, cal & 0x7FFFu); // bit 15 is reserved, mask it out
     if (rc != I2C_BUS_OK) return rc;
 
-    // configure ADC: continuous mode, conversion time, averaging
-    rc = write16(REG_ADC_CONFIG, ADC_MODE_CONT_ALL | ADC_CONVERSION_TIME | ADC_AVG_16);
+    // configure ADC: triggered (one-shot) mode, conversion time, averaging.
+    // Writing the mode starts one conversion (~50 ms); the INA237 then powers down until the next trigger.
+    rc = write16(REG_ADC_CONFIG, ADC_MODE_TRIG_ALL | ADC_CONVERSION_TIME | ADC_AVG_16);
     if (rc != I2C_BUS_OK) return rc;
 
     return I2C_BUS_OK;
+}
+
+// Start one conversion (bus, shunt, temp). Result is ready ~50 ms later; the INA237 then powers down.
+int ina237_trigger(void) {
+    return write16(REG_ADC_CONFIG, ADC_MODE_TRIG_ALL | ADC_CONVERSION_TIME | ADC_AVG_16);
 }
 
 void ina237_dump_regs(void) {

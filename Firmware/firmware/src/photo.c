@@ -18,6 +18,8 @@ static const photo_pin_t photo_pins[PHOTO_COUNT] = {
 
 // photo_mv[] is defined in app.c (UI section): photo.c fills it, tracker.c and BLE read it
 
+#define PHOTO_SAMPLES 8u   // ADC reads averaged per sensor: smooths 10-20 mV jitter so the tracker doesn't hunt
+
 
 void photo_init(void) {
     // called after adc_init() in app.c
@@ -33,7 +35,18 @@ int photo_read_mV(photo_t sensor, uint32_t *mv) {
         return ADC_BAD_ARG;
     }
 
-    return adc_read_mV(photo_pins[sensor].port, photo_pins[sensor].pin, ADC_CONFIG_FAST, mv);
+    // average PHOTO_SAMPLES fast reads (a few us each) into one value
+    uint32_t sum = 0;
+    for (uint32_t n = 0; n < PHOTO_SAMPLES; n++) {
+        uint32_t one;
+        int rc = adc_read_mV(photo_pins[sensor].port, photo_pins[sensor].pin, ADC_CONFIG_FAST, &one);
+        if (rc != ADC_OK) {
+            return rc;   // keep the caller's last good value
+        }
+        sum += one;
+    }
+    *mv = (sum + PHOTO_SAMPLES / 2u) / PHOTO_SAMPLES;   // rounded average
+    return ADC_OK;
 }
 
 int photo_read_all_mV(void) {
